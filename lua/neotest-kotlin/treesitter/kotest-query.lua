@@ -211,18 +211,33 @@ return [[
 
 ; Matches @Test fun Test() { /** body **/ }
 ; Doesn't Match @Ignore annotated functions
+;
+; Only within a class that directly extends AnnotationSpec, so that @Test
+; functions from other frameworks (JUnit, kotlin.test) aren't discovered.
+; Inheriting AnnotationSpec through a base class in another file isn't detected.
 
-(function_declaration
-  (modifiers
-    (annotation
+(class_declaration
+  (delegation_specifier
+    (constructor_invocation
       (user_type
-        (type_identifier) @annotation_name
+        (type_identifier) @superclass (#eq? @superclass "AnnotationSpec")
       )
-    )+ @annotations (#vim-match? @annotations "\%(\Ignore\)\@<!Test")
+    )
   )
-  (simple_identifier) @test.name
-  (function_value_parameters)
-  (function_body)
-) @test.definition
+  (class_body
+    (function_declaration
+      (modifiers
+        (annotation
+          (user_type
+            (type_identifier) @annotation_name
+          )
+        )+ @annotations (#vim-match? @annotations "\%(\Ignore\)\@<!Test")
+      )
+      (simple_identifier) @test.name
+      (function_value_parameters)
+      (function_body)
+    ) @test.definition
+  )
+)
 
 ]]
