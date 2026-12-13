@@ -14,6 +14,7 @@ function M.init()
     ["nvim-nio"] = { url = "https://github.com/nvim-neotest/nvim-nio" },
     ["nvim-treesitter"] = {
       url = "https://github.com/nvim-treesitter/nvim-treesitter",
+      branch = "main",
     },
     neotest = { url = "https://github.com/nvim-neotest/neotest" },
   }
@@ -21,7 +22,10 @@ function M.init()
   for plugin, data in pairs(plugins) do
     local plugin_path = site_dir .. "/pack/deps/start/" .. plugin
     if vim.fn.isdirectory(plugin_path) ~= 1 then
-      os.execute("git clone --depth 1 " .. data.url .. " " .. plugin_path)
+      local branch = data.branch and (" --branch " .. data.branch) or ""
+      os.execute(
+        "git clone --depth 1" .. branch .. " " .. data.url .. " " .. plugin_path
+      )
     else
       print("Plugin " .. plugin .. " already downloaded")
     end
@@ -39,12 +43,19 @@ function M.init()
   require("nio")
   require("nvim-treesitter")
 
-  -- Install go parser, if not already installed
-  require("nvim-treesitter.configs").setup({
-    ensure_installed = { "kotlin" },
-    auto_install = true,
-    sync_install = true,
+  -- Install the kotlin parser (requires the tree-sitter CLI). It goes into
+  -- its own start package so that each test's nvim instance, which only
+  -- shares the packpath, can still find it.
+  require("nvim-treesitter").setup({
+    install_dir = vim.fn.fnamemodify(
+      site_dir .. "/pack/deps/start/treesitter-parsers",
+      ":p"
+    ),
   })
+  local ok = require("nvim-treesitter").install({ "kotlin" }):wait(300000)
+  if not ok then
+    error("Failed to install the kotlin treesitter parser")
+  end
 
   -- Check if PlenaryBustedDirectory command is available
   vim.cmd([[runtime plugin/plenary.vim]])
