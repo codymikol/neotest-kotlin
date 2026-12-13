@@ -32,6 +32,29 @@ describe("treesitter", function()
   local wordspec_file =
     vim.fs.joinpath(example_project_path, "KotestWordSpec.kt")
   local junit_file = vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+  local fixtures_path = vim.fs.joinpath(
+    debug.getinfo(1).source:match("@?(.*/)"),
+    "..",
+    "fixtures",
+    "discovery"
+  )
+
+  ---Collects the ids of every test position in a tree list, in source order.
+  ---@param list table result of neotest.Tree:to_list()
+  ---@return string[]
+  local function test_ids(list)
+    local ids = {}
+    local function walk(node)
+      if node.type == "test" then
+        table.insert(ids, node.id)
+      end
+      for _, child in ipairs(node) do
+        walk(child)
+      end
+    end
+    walk(list)
+    return ids
+  end
 
   describe("java_package", function()
     nio.tests.it("valid", function()
@@ -156,11 +179,42 @@ describe("treesitter", function()
       assert.equals("fail", test2.name)
     end)
 
-    nio.tests.it("JUnit @Test is not an AnnotationSpec test", function()
+    nio.tests.it("JUnit", function()
       local tree = treesitter.parse_positions(junit_file):to_list()
       assert.equals("JUnitExample.kt", tree[1].name)
       assert.equals("file", tree[1].type)
-      assert.equals(1, #tree)
+
+      assert.are.same({
+        junit_file .. "::pass",
+        junit_file .. "::`should pass`",
+        junit_file .. "::fail",
+        junit_file .. "::`should fail`",
+        junit_file .. "::skipped",
+      }, test_ids(tree))
+    end)
+
+    nio.tests.it("JUnit wildcard import", function()
+      local file = vim.fs.joinpath(fixtures_path, "JUnitWildcardImport.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    nio.tests.it("JUnit aliased import", function()
+      local file = vim.fs.joinpath(fixtures_path, "JUnitAliasedImport.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    nio.tests.it("JUnit fully qualified annotation", function()
+      local file = vim.fs.joinpath(fixtures_path, "JUnitFullyQualified.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    nio.tests.it("@Test from another framework isn't JUnit", function()
+      local file = vim.fs.joinpath(fixtures_path, "KotlinTest.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({}, test_ids(tree))
     end)
 
     nio.tests.it("ExpectSpec", function()

@@ -1,10 +1,12 @@
 package org.example
 
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 
 /**
- * Plain JUnit Jupiter tests. JUnit isn't supported yet, so these must not be
- * discovered as Kotest AnnotationSpec tests (see issue #114).
+ * Plain JUnit Jupiter tests (see issue #114). Gradle reports these by their
+ * short class name, e.g. `JUnitExample > should pass() PASSED`.
  */
 class JUnitExample {
     @Test
@@ -12,4 +14,18 @@ class JUnitExample {
 
     @Test
     fun `should pass`() {}
+
+    @Test
+    fun fail() {
+        assertEquals(1, 2)
+    }
+
+    @Test
+    fun `should fail`() {
+        assertEquals("a", "b", "strings differ")
+    }
+
+    @Disabled
+    @Test
+    fun skipped() {}
 }

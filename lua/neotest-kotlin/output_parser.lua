@@ -1,4 +1,5 @@
 local async = require("neotest.async")
+local frameworks = require("neotest-kotlin.frameworks")
 local neotest = require("neotest.lib")
 local treesitter = require("neotest-kotlin.treesitter")
 
@@ -31,41 +32,43 @@ function M.parse_status(line)
   return result
 end
 
+---@class ReportedClass
+---@field path string the file declaring the class
+---@field framework string name of the framework handler that owns the class
+
+---@alias ReportedClasses table<string, ReportedClass> keyed by the class name Gradle reports
+
 -- org.example.KotestDescribeSpec > a namespace > should handle failed assertions FAILED
 -- '/home/nick/GitHub/neotest-kotlin/lua/tests/example_project/app/src/test/kotlin/org/example/KotestDescribeExample.kt::"a namespace"::"a nested namespace"::"should handle failed assertions"'
 ---Parses the Neotest id from a Gradle test line output
 ---@param line string
----@param class_to_path table<string, string> fully qualified class name to path
+---@param classes ReportedClasses
 ---@return string? neotest_id
-function M.parse_test_id(line, class_to_path)
+function M.parse_test_id(line, classes)
   local split = vim.split(line, ">", { trimempty = true })
-  -- Must have at least "fully qualified test name > test"
+  -- Must have at least "reported class name > test"
   if #split < 2 then
     return nil
   end
 
-  local fully_qualified_class = vim.trim(split[1])
-  if class_to_path[fully_qualified_class] == nil then
+  local reported_class = vim.trim(split[1])
+  local class = classes[reported_class]
+  if class == nil then
     return nil
   end
 
-  local names = { unpack(split, 2) }
-  local result = class_to_path[fully_qualified_class]
+  local framework = frameworks.get(class.framework)
+  local status = M.parse_status(line)
+  local result = class.path
 
-  for i, segment in ipairs(names) do
-    segment = vim.trim(segment)
-    if (i + 1) == #split then
-      segment = segment:match("(.+) [PASSED|FAILED|SKIPPED]")
+  for i = 2, #split do
+    local segment = vim.trim(split[i])
+    local is_test = i == #split
+    if is_test then
+      segment = vim.trim(segment:sub(1, -(#status + 1)))
     end
 
-    -- Deeply nested tests potentially have segments prefixed by the
-    -- fully qualified class name.
-    --
-    -- example: org.example.KotestDescribeExample.this is the test name
-    if vim.startswith(segment, fully_qualified_class .. ".") then
-      segment = segment:sub(#fully_qualified_class + 2)
-    end
-
+    segment = framework.position_name(segment, reported_class, is_test)
     result = result .. "::" .. segment
   end
 
@@ -73,33 +76,28 @@ function M.parse_test_id(line, class_to_path)
 end
 
 ---@param line string
----@param class_to_path table<string, string> fully qualified class name to path
----@return string?
-function find_class_by_line(line, class_to_path)
-  return vim.tbl_filter(function(value)
-    return vim.startswith(line, value)
-  end, vim.tbl_keys(class_to_path))[1]
+---@param classes ReportedClasses
+---@return ReportedClass?
+local function find_class_by_line(line, classes)
+  return classes[vim.trim(vim.split(line, ">", { plain = true })[1])]
 end
 
 ---Whether the line is a valid gradle test line
 ---@param line string
----@param class_to_path table<string, string> fully qualified class name to path
+---@param classes ReportedClasses
 ---@return boolean
-function M.is_valid_gradle_test_line(line, class_to_path)
+function M.is_valid_gradle_test_line(line, classes)
   if M.parse_status(line) == "none" then
     return false
   end
 
-  return find_class_by_line(line, class_to_path) ~= nil
+  return find_class_by_line(line, classes) ~= nil
 end
 
----@class TestResult
----@field id string neotest id
----@field status string passed, skipped, failed, none
-
----Determines all fully qualified classes in the provided file
+---Determines the classes declared in `file`, keyed by the name their
+---framework's handler says Gradle reports them by.
 ---@param file string
----@return table<string, string>
+---@return ReportedClasses
 local function determine_all_classes_file(file)
   if neotest.files.is_dir(file) then
     error(
@@ -110,128 +108,45 @@ local function determine_all_classes_file(file)
     )
   end
 
-  ---@type table<string, string>
+  ---@type ReportedClasses
   local results = {}
+  local framework = frameworks.detect(file)
   local package = treesitter.java_package(file)
-  local classes = treesitter.list_all_classes(file)
 
-  for _, class in ipairs(classes) do
-    results[package .. "." .. class] = file
+  for _, class in ipairs(treesitter.list_all_classes(file)) do
+    results[framework.reported_class(package, class)] =
+      { path = file, framework = framework.name }
   end
 
   return results
 end
 
----Determines all fully qualified classes in the provided path
+---Determines all classes in the provided path, keyed by the name Gradle
+---reports them by. A name declared in more than one file (e.g. JUnit's short
+---class names) is left out, since its results can't be attributed to a file.
 ---@param path string
----@return table<string, string>
+---@return ReportedClasses
 function M.determine_all_classes(path)
+  if not neotest.files.is_dir(path) then
+    return determine_all_classes_file(path)
+  end
+
+  ---@type table<string, ReportedClass|false> false when ambiguous
   local results = {}
 
-  if neotest.files.is_dir(path) then
-    local files = neotest.files.find(path)
-
-    for _, file in ipairs(files) do
-      results =
-        vim.tbl_extend("keep", results, determine_all_classes_file(file))
+  for _, file in ipairs(neotest.files.find(path)) do
+    for name, class in pairs(determine_all_classes_file(file)) do
+      results[name] = results[name] == nil and class or false
     end
-  else
-    results = determine_all_classes_file(path)
   end
 
-  return results
-end
-
----Parses test output for Kotest
----@param output string[] all lines of output associated with this test failure
----@param class_to_path table<string, string> fully qualified class name to path
----@return string?, neotest.Error[]
-function parse_kotest_assertion_error(output, class_to_path)
-  local errors = {}
-  local short = nil
-
-  -- Output isn't long enough to have errors
-  if #output < 3 then
-    return short, errors
+  for name, class in pairs(results) do
+    if class == false then
+      results[name] = nil
+    end
   end
 
-  local fully_qualified_class = find_class_by_line(output[1], class_to_path)
-  if fully_qualified_class == nil then
-    return short, errors
-  end
-
-  local file_name = vim.fs.basename(class_to_path[fully_qualified_class])
-
-  -- Match a Kotest soft assertion
-  --
-  -- Example:
-  -- ```text
-  -- org.example.KotestFunSpec > namespace > fail FAILED
-  -- io.kotest.assertions.MultiAssertionError: The following 3 assertions failed:
-  -- 1) expected:<"b"> but was:<"a">
-  -- at org.example.KotestFunSpec$1$1$2.invokeSuspend(KotestFunSpec.kt:15)
-  -- 2) expected:<"c"> but was:<"b">
-  -- at org.example.KotestFunSpec$1$1$2.invokeSuspend(KotestFunSpec.kt:16)
-  -- 3) expected:<"d"> but was:<"c">
-  -- at org.example.KotestFunSpec$1$1$2.invokeSuspend(KotestFunSpec.kt:17)
-  -- ```
-  -- Output: {
-  --   { message = 'expected:<"b"> but was:<"a">', line = 15 }
-  --   { message = 'expected:<"c"> but was:<"b">', line = 16 }
-  --   { message = 'expected:<"d"> but was:<"c">', line = 17 }
-  -- }
-  if output[2]:find("MultiAssertionError") then
-    local assertion_count =
-      output[2]:match("MultiAssertionError: The following (%d+)")
-    local count = tonumber(assertion_count)
-    if count == nil then
-      return short, errors
-    end
-
-    local total_test_assertion_lines = (count * 2) + 2
-    if #output < total_test_assertion_lines then
-      return short, errors
-    end
-
-    for i = 3, total_test_assertion_lines, 2 do
-      local message = output[i]:match("%) (.*)")
-      local line_number = output[i + 1]:match(file_name .. ":(%d+)")
-      table.insert(
-        errors,
-        { message = vim.trim(message), line = tonumber(line_number) - 1 }
-      )
-    end
-  else
-    -- Match a Kotest standard assertion
-    --
-    -- Example:
-    -- ```text
-    --org.example.KotestDescribeSpec > a namespace > should handle failed assertions FAILED
-    --   io.kotest.assertions.AssertionFailedError: expected:<"b"> but was:<"a">
-    --       at app//org.example.KotestDescribeSpec$1$1$4$1.invokeSuspend(KotestDescribeSpec.kt:22)
-    --```
-    -- Output: { message = "expected:<"b"> but was:<"a">", line = 22 }
-    local message = output[2]:match(": (.*)")
-    local line_number = output[3]:match(file_name .. ":(%d+)")
-
-    if message == nil or line_number == nil then
-      return short, errors
-    end
-
-    table.insert(
-      errors,
-      { message = vim.trim(message), line = tonumber(line_number) - 1 }
-    )
-  end
-
-  short = table.concat(
-    vim.tbl_map(function(value)
-      return value.message
-    end, errors),
-    "\n"
-  )
-
-  return short, errors
+  return results --[[@as ReportedClasses]]
 end
 
 ---Converts lines of gradle output to test results
@@ -270,9 +185,18 @@ function M.parse_lines(lines, path)
     local output_path = async.fn.tempname()
     async.fn.writefile(output, output_path)
 
-    local short, errors = parse_kotest_assertion_error(output, classes)
+    local class = find_class_by_line(line, classes)
+    local errors = frameworks
+      .get(class.framework)
+      .parse_errors(output, vim.fs.basename(class.path))
+
     results[id] = {
-      short = short or line,
+      short = #errors > 0 and table.concat(
+        vim.tbl_map(function(error)
+          return error.message
+        end, errors),
+        "\n"
+      ) or line,
       status = M.parse_status(line),
       output = output_path,
       errors = errors,
