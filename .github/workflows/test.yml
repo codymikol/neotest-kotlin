@@ -21,6 +21,10 @@ jobs:
           neovim: true
           version: ${{ matrix.rev }}
 
+      # nvim-treesitter (main branch) compiles parsers with the tree-sitter CLI
+      - name: Install tree-sitter CLI
+        run: npm install -g tree-sitter-cli
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
