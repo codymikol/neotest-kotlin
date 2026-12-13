@@ -14,9 +14,18 @@ describe("output_parser", function()
   )
 
   local classes = {
-    ["org.example.KotestDescribeSpec"] = "/home/user/project/org/example/KotestDescribeSpec.kt",
-    ["org.example.inner.inner2.inner3.KotestDescribeSpec"] = "/home/user/project/org/example/inner/inner2/inner3/KotestDescribeSpec.kt",
-    ["org.example.inner.KotestDescribeSpec"] = "/home/user/project/org/example/inner/KotestDescribeSpec.kt",
+    ["org.example.KotestDescribeSpec"] = {
+      path = "/home/user/project/org/example/KotestDescribeSpec.kt",
+      framework = "kotest",
+    },
+    ["org.example.inner.inner2.inner3.KotestDescribeSpec"] = {
+      path = "/home/user/project/org/example/inner/inner2/inner3/KotestDescribeSpec.kt",
+      framework = "kotest",
+    },
+    ["org.example.inner.KotestDescribeSpec"] = {
+      path = "/home/user/project/org/example/inner/KotestDescribeSpec.kt",
+      framework = "kotest",
+    },
   }
 
   describe("determine_all_classes", function()
@@ -26,7 +35,7 @@ describe("output_parser", function()
       assert.not_nil(actual["org.example.KotestDescribeSpec"])
       assert.is_true(
         vim.startswith(
-          actual["org.example.KotestDescribeSpec"],
+          actual["org.example.KotestDescribeSpec"].path,
           example_project_path
         )
       )
@@ -39,7 +48,7 @@ describe("output_parser", function()
 
       assert.not_nil(actual["org.example.KotestDescribeSpec"])
       assert.is_true(
-        vim.startswith(actual["org.example.KotestDescribeSpec"], test_path)
+        vim.startswith(actual["org.example.KotestDescribeSpec"].path, test_path)
       )
     end)
   end)
@@ -147,6 +156,104 @@ describe("output_parser", function()
       assert.equals(2, #vim.tbl_keys(vim.tbl_filter(function(value)
         return value.status == "skipped"
       end, actual)))
+    end)
+
+    -- Gradle reports JUnit Jupiter tests by their short class name, with "()"
+    -- after the method name.
+    local junit_output = {
+      "> Task :app:test FAILED",
+      "",
+      "JUnitExample > should pass() PASSED",
+      "",
+      "JUnitExample > fail() FAILED",
+      "    org.opentest4j.AssertionFailedError: expected: <1> but was: <2>",
+      "        at app//org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)",
+      "        at app//org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)",
+      "        at app//org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)",
+      "        at app//org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)",
+      "        at app//org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:145)",
+      "        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:531)",
+      "        at app//org.example.JUnitExample.fail(JUnitExample.kt:20)",
+      "",
+      "JUnitExample > pass() PASSED",
+      "",
+      "JUnitExample > should fail() FAILED",
+      "    org.opentest4j.AssertionFailedError: strings differ ==> expected: <a> but was: <b>",
+      "        at app//org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)",
+      "        at app//org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)",
+      "        at app//org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)",
+      "        at app//org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:182)",
+      "        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1156)",
+      "        at app//org.example.JUnitExample.should fail(JUnitExample.kt:25)",
+      "",
+      "JUnitExample > skipped() SKIPPED",
+      "",
+      "5 tests completed, 2 failed, 1 skipped",
+    }
+
+    nio.tests.it("JUnit statuses", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines(junit_output, junit_file)
+
+      local statuses = {}
+      for id, result in pairs(actual) do
+        statuses[id] = result.status
+      end
+
+      assert.are.same({
+        [junit_file .. "::pass"] = "passed",
+        [junit_file .. "::`should pass`"] = "passed",
+        [junit_file .. "::fail"] = "failed",
+        [junit_file .. "::`should fail`"] = "failed",
+        [junit_file .. "::skipped"] = "skipped",
+      }, statuses)
+    end)
+
+    nio.tests.it("JUnit failure diagnostics", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines(junit_output, junit_file)
+
+      local fail = actual[junit_file .. "::fail"]
+      assert.are.same(
+        { { message = "expected: <1> but was: <2>", line = 19 } },
+        fail.errors
+      )
+      assert.equals("expected: <1> but was: <2>", fail.short)
+
+      assert.are.same({
+        {
+          message = "strings differ ==> expected: <a> but was: <b>",
+          line = 24,
+        },
+      }, actual[junit_file .. "::`should fail`"].errors)
+    end)
+
+    -- Two `MainTest` classes in different packages: Gradle prints both as
+    -- "MainTest > pass() PASSED", so which file a result belongs to is
+    -- only known when a single file was run.
+    local ambiguous_path = vim.fs.joinpath(
+      debug.getinfo(1).source:match("@?(.*/)"),
+      "fixtures",
+      "ambiguous_short_name"
+    )
+
+    nio.tests.it("JUnit ambiguous short class name", function()
+      local actual = output_parser.parse_lines(
+        { "MainTest > pass() PASSED" },
+        ambiguous_path
+      )
+
+      assert.are.same({}, actual)
+    end)
+
+    nio.tests.it("JUnit short class name within a single file", function()
+      local file = vim.fs.joinpath(ambiguous_path, "b", "MainTest.kt")
+      local actual =
+        output_parser.parse_lines({ "MainTest > pass() PASSED" }, file)
+
+      assert.are.same({ file .. "::pass" }, vim.tbl_keys(actual))
     end)
   end)
 

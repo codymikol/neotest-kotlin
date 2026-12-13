@@ -1,7 +1,6 @@
 local neotest = require("neotest.lib")
 
 local class_query = require("neotest-kotlin.treesitter.class-query")
-local kotest_query = require("neotest-kotlin.treesitter.kotest-query")
 local package_query = require("neotest-kotlin.treesitter.package-query")
 
 local M = {}
@@ -23,12 +22,13 @@ M.PositionType = {
 
 ---@class Position : neotest.Position
 ---@field custom_id string a custom id that differs from the name
+---@field class? string the class declaring a test, when the query captures it
 
 ---Get all matches for the query perform on the path
 ---@param path string
 ---@param query string
 ---@return string[]
-local function get_all_matches_as_string(path, query)
+function M.matches(path, query)
   local language = "kotlin"
 
   local bufnr = vim.api.nvim_create_buf(false, true)
@@ -70,14 +70,14 @@ end
 ---@param file string
 ---@return string[] classes
 function M.list_all_classes(file)
-  return get_all_matches_as_string(file, class_query)
+  return M.matches(file, class_query)
 end
 
 ---Get the first java package in a provided file using treesitter
 ---@param file string
 ---@return string? package
 function M.java_package(file)
-  return get_all_matches_as_string(file, package_query)[1]
+  return M.matches(file, package_query)[1]
 end
 
 ---Creates a neotest id of the form 'path::namespace::test' using the Position.custom_id if it exists otherwise name.
@@ -126,12 +126,15 @@ local function build_position(file_path, source, captured_nodes, metadata)
 
     local definition = captured_nodes[match_type .. ".definition"]
 
+    local class = captured_nodes["test.class"]
+
     return {
       type = match_type,
       path = file_path,
       name = name,
       custom_id = metadata[node_name] and metadata[node_name].text,
       range = { definition:range() },
+      class = class and vim.treesitter.get_node_text(class, source),
     }
   end
 end
@@ -140,7 +143,10 @@ end
 ---@param file string
 ---@return neotest.Tree?
 function M.parse_positions(file)
-  return neotest.treesitter.parse_positions(file, kotest_query, {
+  -- Required here: the framework handlers use this module themselves.
+  local framework = require("neotest-kotlin.frameworks").detect(file)
+
+  return neotest.treesitter.parse_positions(file, framework.query(file), {
     nested_namespaces = true,
     nested_tests = false,
     build_position = build_position,

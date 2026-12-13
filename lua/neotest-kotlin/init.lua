@@ -1,6 +1,7 @@
 local async = require("neotest.async")
 local command = require("neotest-kotlin.command")
 local filter = require("neotest-kotlin.filter")
+local frameworks = require("neotest-kotlin.frameworks")
 local lib = require("neotest.lib")
 local output_parser = require("neotest-kotlin.output_parser")
 local treesitter = require("neotest-kotlin.treesitter")
@@ -102,19 +103,18 @@ function M.Adapter.build_spec(args)
 
   if pos.type == "dir" then
     local package = dir_determine_package(pos.path) .. ".*"
-    run_spec.command = command.build(tests, package, results_path)
+    run_spec.command = command.build(tests, package, results_path, package)
   elseif
     pos.type == "file"
     or pos.type == "namespace"
     or pos.type == "test"
   then
-    local package = string.format(
-      "%s.%s",
-      treesitter.java_package(pos.path),
-      treesitter.list_all_classes(pos.path)[1]
-    )
+    local package = treesitter.java_package(pos.path)
+    local specs =
+      string.format("%s.%s", package, treesitter.list_all_classes(pos.path)[1])
+    local tests_filter = frameworks.detect(pos.path).run_filter(pos, package)
 
-    run_spec.command = command.build(tests, package, results_path)
+    run_spec.command = command.build(tests, specs, results_path, tests_filter)
   end
 
   print(run_spec.command)
