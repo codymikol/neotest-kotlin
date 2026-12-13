@@ -31,6 +31,7 @@ describe("treesitter", function()
     vim.fs.joinpath(example_project_path, "KotestAnnotationSpec.kt")
   local wordspec_file =
     vim.fs.joinpath(example_project_path, "KotestWordSpec.kt")
+  local junit_file = vim.fs.joinpath(example_project_path, "JUnitExample.kt")
 
   describe("java_package", function()
     nio.tests.it("valid", function()
@@ -153,6 +154,13 @@ describe("treesitter", function()
       assert.is_not_nil(test2)
       assert.equals("test", test2.type)
       assert.equals("fail", test2.name)
+    end)
+
+    nio.tests.it("JUnit @Test is not an AnnotationSpec test", function()
+      local tree = treesitter.parse_positions(junit_file):to_list()
+      assert.equals("JUnitExample.kt", tree[1].name)
+      assert.equals("file", tree[1].type)
+      assert.equals(1, #tree)
     end)
 
     nio.tests.it("ExpectSpec", function()
