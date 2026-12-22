@@ -1,4 +1,3 @@
-local import_query = require("neotest-kotlin.treesitter.import-query")
 local junit_query = require("neotest-kotlin.treesitter.junit-query")
 local stacktrace = require("neotest-kotlin.frameworks.stacktrace")
 local treesitter = require("neotest-kotlin.treesitter")
@@ -16,15 +15,18 @@ local M = { name = "junit" }
 local function imported_test_annotations(file)
   local annotations = {}
 
-  for _, import in ipairs(treesitter.matches(file, import_query)) do
-    -- Strip comments and collapse whitespace: "import a.b.C as D"
-    import = vim.trim(import:gsub("//[^\n]*", ""):gsub("%s+", " "))
-    local path = import:match("^import ([%w_.]+)")
+  for _, import in ipairs(treesitter.imports(file)) do
+    local name
+    if import.wildcard and import.path == "org.junit.jupiter.api" then
+      name = "Test"
+    elseif not import.wildcard and import.path == TEST_ANNOTATION then
+      name = import.alias or "Test"
+    end
 
-    if path == "org.junit.jupiter.api." and vim.endswith(import, "*") then
-      table.insert(annotations, "Test")
-    elseif path == TEST_ANNOTATION then
-      table.insert(annotations, import:match(" as ([%w_]+)$") or "Test")
+    if name then
+      table.insert(annotations, name)
+      -- user_type keeps the backticks an alias may be written with.
+      table.insert(annotations, "`" .. name .. "`")
     end
   end
 
@@ -46,7 +48,9 @@ function M.query(file)
   table.insert(annotations, TEST_ANNOTATION)
 
   local quoted = vim.tbl_map(function(name)
-    return string.format('"%s"', name)
+    -- A backtick alias may contain `"` or `\`, which would break the query.
+    local escaped = name:gsub('[\\"]', "\\%0")
+    return '"' .. escaped .. '"'
   end, annotations)
 
   return string.format(junit_query, table.concat(quoted, " "))
