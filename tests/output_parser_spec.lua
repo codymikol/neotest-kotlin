@@ -230,6 +230,151 @@ describe("output_parser", function()
       }, actual[junit_file .. "::`should fail`"].errors)
     end)
 
+    nio.tests.it("JUnit failure without a message", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines({
+        "JUnitExample > fail() FAILED",
+        "    org.opentest4j.AssertionFailedError",
+        "        at app//org.example.JUnitExample.fail(JUnitExample.kt:20)",
+        "",
+        "1 test completed, 1 failed",
+      }, junit_file)
+
+      assert.are.same(
+        { { message = "AssertionFailedError", line = 19 } },
+        actual[junit_file .. "::fail"].errors
+      )
+    end)
+
+    nio.tests.it("JUnit failure with an empty message", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines({
+        "JUnitExample > fail() FAILED",
+        "    org.opentest4j.AssertionFailedError: ",
+        "        at app//org.example.JUnitExample.fail(JUnitExample.kt:20)",
+        "",
+        "1 test completed, 1 failed",
+      }, junit_file)
+
+      assert.are.same(
+        { { message = "AssertionFailedError", line = 19 } },
+        actual[junit_file .. "::fail"].errors
+      )
+    end)
+
+    nio.tests.it("JUnit message starting below the exception line", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines({
+        "JUnitExample > fail() FAILED",
+        "    java.lang.AssertionError: ",
+        "    Expecting actual:",
+        "      1",
+        "        at app//org.example.JUnitExample.fail(JUnitExample.kt:20)",
+      }, junit_file)
+
+      assert.are.same(
+        { { message = "Expecting actual:", line = 19 } },
+        actual[junit_file .. "::fail"].errors
+      )
+    end)
+
+    nio.tests.it("JUnit message ending in a colon", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines({
+        "JUnitExample > fail() FAILED",
+        "    java.lang.AssertionError: Values differ:",
+        "    expected 1 but was 2",
+        "        at app//org.example.JUnitExample.fail(JUnitExample.kt:20)",
+      }, junit_file)
+
+      assert.are.same(
+        { { message = "Values differ:", line = 19 } },
+        actual[junit_file .. "::fail"].errors
+      )
+    end)
+
+    nio.tests.it("JUnit message line beginning with 'at'", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines({
+        "JUnitExample > fail() FAILED",
+        "    java.lang.AssertionError: ",
+        "    at least one element (of the list) should match",
+        "        at app//org.example.JUnitExample.should fail (twice)(JUnitExample.kt:20)",
+      }, junit_file)
+
+      assert.are.same({
+        {
+          message = "at least one element (of the list) should match",
+          line = 19,
+        },
+      }, actual[junit_file .. "::fail"].errors)
+    end)
+
+    nio.tests.it("JUnit non-ASCII exception without a message", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines({
+        "JUnitExample > fail() FAILED",
+        "    org.example.ÜberError",
+        "        at app//org.example.JUnitExample.fail(JUnitExample.kt:20)",
+      }, junit_file)
+
+      assert.are.same(
+        { { message = "ÜberError", line = 19 } },
+        actual[junit_file .. "::fail"].errors
+      )
+    end)
+
+    nio.tests.it("JUnit IllegalStateException without a message", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines({
+        "JUnitExample > fail() FAILED",
+        "    java.lang.IllegalStateException",
+        "        at app//org.example.JUnitExample.fail(JUnitExample.kt:20)",
+      }, junit_file)
+
+      assert.are.same(
+        { { message = "IllegalStateException", line = 19 } },
+        actual[junit_file .. "::fail"].errors
+      )
+    end)
+
+    nio.tests.it("JUnit nested exception class without a message", function()
+      local junit_file =
+        vim.fs.joinpath(example_project_path, "JUnitExample.kt")
+      local actual = output_parser.parse_lines({
+        "JUnitExample > fail() FAILED",
+        "    org.example.Outer$MyEx",
+        "        at app//org.example.JUnitExample.fail(JUnitExample.kt:20)",
+      }, junit_file)
+
+      assert.are.same(
+        { { message = "Outer$MyEx", line = 19 } },
+        actual[junit_file .. "::fail"].errors
+      )
+    end)
+
+    nio.tests.it("Kotest failure without a message", function()
+      local kotest_file =
+        vim.fs.joinpath(example_project_path, "KotestDescribeSpec.kt")
+      local actual = output_parser.parse_lines({
+        "org.example.KotestDescribeSpec > a namespace > should fail FAILED",
+        "    java.lang.AssertionError",
+        "        at app//org.example.KotestDescribeSpec$1$1$1.invokeSuspend(KotestDescribeSpec.kt:9)",
+      }, kotest_file)
+
+      assert.are.same(
+        { { message = "AssertionError", line = 8 } },
+        actual[kotest_file .. "::a namespace::should fail"].errors
+      )
+    end)
+
     -- Two `MainTest` classes in different packages: Gradle prints both as
     -- "MainTest > pass() PASSED", so which file a result belongs to is
     -- only known when a single file was run.
