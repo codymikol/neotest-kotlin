@@ -63,6 +63,59 @@ describe("treesitter", function()
     end)
   end)
 
+  describe("imports", function()
+    nio.tests.it("lists the path, alias and wildcard of each import", function()
+      local file = vim.fn.tempname() .. ".kt"
+      vim.fn.writefile({
+        "package org.example",
+        "",
+        "import org.junit.jupiter.api.Test",
+        "import org.junit.jupiter.api.Test as `J Test`",
+        "import org.junit.jupiter.api.*",
+      }, file)
+
+      local actual = treesitter.imports(file)
+
+      assert.are.same({
+        { path = "org.junit.jupiter.api.Test", wildcard = false },
+        {
+          path = "org.junit.jupiter.api.Test",
+          alias = "J Test",
+          wildcard = false,
+        },
+        { path = "org.junit.jupiter.api", wildcard = true },
+      }, actual)
+    end)
+  end)
+
+  describe("scratch buffer", function()
+    local get_parser = vim.treesitter.get_parser
+
+    after_each(function()
+      vim.treesitter.get_parser = get_parser
+    end)
+
+    local function assert_no_leak()
+      local before = #vim.api.nvim_list_bufs()
+      assert.is_false(pcall(treesitter.imports, junit_file))
+      assert.equals(before, #vim.api.nvim_list_bufs())
+    end
+
+    nio.tests.it("is deleted when get_parser raises", function()
+      vim.treesitter.get_parser = function()
+        error("no parser")
+      end
+      assert_no_leak()
+    end)
+
+    nio.tests.it("is deleted when get_parser returns nil", function()
+      vim.treesitter.get_parser = function()
+        return nil
+      end
+      assert_no_leak()
+    end)
+  end)
+
   describe("list_all_classes", function()
     nio.tests.it("valid", function()
       local actual = treesitter.list_all_classes(funspec_file)
@@ -199,11 +252,68 @@ describe("treesitter", function()
       assert.are.same({ file .. "::pass" }, test_ids(tree))
     end)
 
+    nio.tests.it("JUnit wildcard import with a backticked @Test", function()
+      local file = vim.fs.joinpath(fixtures_path, "JUnitWildcardBacktick.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
     nio.tests.it("JUnit aliased import", function()
       local file = vim.fs.joinpath(fixtures_path, "JUnitAliasedImport.kt")
       local tree = treesitter.parse_positions(file):to_list()
       assert.are.same({ file .. "::pass" }, test_ids(tree))
     end)
+
+    nio.tests.it("JUnit aliased import with a trailing semicolon", function()
+      local file =
+        vim.fs.joinpath(fixtures_path, "JUnitAliasedImportSemicolon.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    nio.tests.it("JUnit aliased import followed by a block comment", function()
+      local file =
+        vim.fs.joinpath(fixtures_path, "JUnitAliasedImportBlockComment.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    nio.tests.it("JUnit aliased import with a backtick-quoted alias", function()
+      local file =
+        vim.fs.joinpath(fixtures_path, "JUnitAliasedImportBacktick.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    nio.tests.it("JUnit alias containing a quote is discovered", function()
+      local file = vim.fs.joinpath(fixtures_path, "JUnitAliasedImportQuote.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    nio.tests.it("JUnit import path with backticks", function()
+      local file = vim.fs.joinpath(fixtures_path, "JUnitBacktickPathImport.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    nio.tests.it("JUnit import path with a comment inside", function()
+      local file = vim.fs.joinpath(fixtures_path, "JUnitCommentPathImport.kt")
+      local tree = treesitter.parse_positions(file):to_list()
+      assert.are.same({ file .. "::pass" }, test_ids(tree))
+    end)
+
+    for _, name in ipairs({
+      "JUnitWildcardSemicolon",
+      "JUnitWildcardBlockComment",
+      "JUnitAliasedImportBackslash",
+    }) do
+      nio.tests.it("discovers the test in " .. name, function()
+        local file = vim.fs.joinpath(fixtures_path, name .. ".kt")
+        local tree = treesitter.parse_positions(file):to_list()
+        assert.are.same({ file .. "::pass" }, test_ids(tree))
+      end)
+    end
 
     nio.tests.it("JUnit fully qualified annotation", function()
       local file = vim.fs.joinpath(fixtures_path, "JUnitFullyQualified.kt")
