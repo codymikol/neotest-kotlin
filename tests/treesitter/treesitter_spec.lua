@@ -1,3 +1,4 @@
+local frameworks = require("neotest-kotlin.frameworks")
 local nio = require("nio")
 local treesitter = require("neotest-kotlin.treesitter")
 
@@ -211,8 +212,47 @@ describe("treesitter", function()
       assert.are.same({ file .. "::pass" }, test_ids(tree))
     end)
 
+    for _, name in ipairs({
+      "KotlinTest",
+      "KotlinTestWildcardImport",
+      "KotlinTestAliasedImport",
+      "KotlinTestFullyQualified",
+      "KotlinTestWildcardGlob",
+      "KotlinTestWildcardSpecName",
+    }) do
+      nio.tests.it(name, function()
+        local file = vim.fs.joinpath(fixtures_path, name .. ".kt")
+        local tree = treesitter.parse_positions(file):to_list()
+        assert.are.same({ file .. "::pass" }, test_ids(tree))
+      end)
+    end
+
+    for _, name in ipairs({
+      "KotlinTestWildcardKotest",
+      "KotlinTestWildcardAnnotationSpec",
+    }) do
+      nio.tests.it(name .. " is left to Kotest", function()
+        local file = vim.fs.joinpath(fixtures_path, name .. ".kt")
+        assert.equals("kotest", frameworks.detect(file).name)
+        local tree = treesitter.parse_positions(file):to_list()
+        assert.are.same({ file .. "::pass" }, test_ids(tree))
+      end)
+    end
+
+    nio.tests.it("@Test in a string literal is left to Kotest", function()
+      local file =
+        vim.fs.joinpath(fixtures_path, "KotlinTestWildcardKotestString.kt")
+      assert.equals("kotest", frameworks.detect(file).name)
+    end)
+
+    nio.tests.it("a qualified @Test in text is left to Kotest", function()
+      local file =
+        vim.fs.joinpath(fixtures_path, "KotestStringQualifiedTest.kt")
+      assert.equals("kotest", frameworks.detect(file).name)
+    end)
+
     nio.tests.it("@Test from another framework isn't JUnit", function()
-      local file = vim.fs.joinpath(fixtures_path, "KotlinTest.kt")
+      local file = vim.fs.joinpath(fixtures_path, "KotlinTestWildcardTestNG.kt")
       local tree = treesitter.parse_positions(file):to_list()
       assert.are.same({}, test_ids(tree))
     end)

@@ -1,49 +1,83 @@
+local annotation_query = require("neotest-kotlin.treesitter.annotation-query")
+local annotation_spec_query =
+  require("neotest-kotlin.treesitter.annotation-spec-query")
 local import_query = require("neotest-kotlin.treesitter.import-query")
 local junit_query = require("neotest-kotlin.treesitter.junit-query")
 local stacktrace = require("neotest-kotlin.frameworks.stacktrace")
 local treesitter = require("neotest-kotlin.treesitter")
 
-local TEST_ANNOTATION = "org.junit.jupiter.api.Test"
+local TEST_ANNOTATIONS = { "org.junit.jupiter.api.Test", "kotlin.test.Test" }
 
----JUnit Jupiter (JUnit 5) tests.
+---JUnit Jupiter (JUnit 5) tests, including those written with `kotlin.test`.
 ---@type neotest-kotlin.Framework
 local M = { name = "junit" }
 
+---Whether a bare `@Test` in `file` can come from `kotlin.test.*`. Kotest specs
+---often import that only for its assertions.
+---@param file string
+local function uses_wildcard_test(file)
+  -- In an AnnotationSpec, a bare `@Test` is the spec's own annotation. A file
+  -- gets one handler, so one such class hands the whole file to Kotest, and
+  -- otherwise a bare `@Test` hands it to JUnit, dropping any FunSpec etc.
+  -- An aliased or indirect base (`class A : BaseSpec()`) isn't recognized, so
+  -- JUnit claims it.
+  return vim.list_contains(treesitter.matches(file, annotation_query), "Test")
+    and #treesitter.matches(file, annotation_spec_query) == 0
+end
+
 ---The names `@Test` is imported under in a file: `Test` (or its alias) when
----it's imported directly or through `org.junit.jupiter.api.*`.
+---it's imported directly or through a wildcard import.
 ---@param file string
 ---@return string[]
 local function imported_test_annotations(file)
   local annotations = {}
+  local kotlin_test_wildcard = false
+  local test_name_taken = false
 
   for _, import in ipairs(treesitter.matches(file, import_query)) do
     -- Strip comments and collapse whitespace: "import a.b.C as D"
-    import = vim.trim(import:gsub("//[^\n]*", ""):gsub("%s+", " "))
+    import = import:gsub("/%*.-%*/", ""):gsub("//[^\n]*", "")
+    import = vim.trim((import:gsub("%s+", " ")))
     local path = import:match("^import ([%w_.]+)")
+    local alias = import:match(" as ([%w_]+)$")
+    -- An explicit import of any `Test` wins over a wildcard one
+    test_name_taken = test_name_taken
+      or (alias or (path or ""):match("[%w_]+$")) == "Test"
 
     if path == "org.junit.jupiter.api." and vim.endswith(import, "*") then
       table.insert(annotations, "Test")
-    elseif path == TEST_ANNOTATION then
-      table.insert(annotations, import:match(" as ([%w_]+)$") or "Test")
+    elseif path == "kotlin.test." and vim.endswith(import, "*") then
+      kotlin_test_wildcard = true
+    elseif vim.list_contains(TEST_ANNOTATIONS, path) then
+      table.insert(annotations, alias or "Test")
     end
+  end
+
+  if
+    kotlin_test_wildcard
+    and not test_name_taken
+    and uses_wildcard_test(file)
+  then
+    table.insert(annotations, "Test")
   end
 
   return annotations
 end
 
----A file is JUnit when it imports Jupiter's `@Test` or uses it fully qualified.
+---A file is JUnit when it imports a supported `@Test` or uses it fully qualified.
 function M.detect(file)
   if #imported_test_annotations(file) > 0 then
     return true
   end
 
-  local source = table.concat(vim.fn.readfile(file), "\n")
-  return source:find("@" .. TEST_ANNOTATION, 1, true) ~= nil
+  return vim.iter(treesitter.matches(file, annotation_query)):any(function(name)
+    return vim.list_contains(TEST_ANNOTATIONS, name)
+  end)
 end
 
 function M.query(file)
   local annotations = imported_test_annotations(file)
-  table.insert(annotations, TEST_ANNOTATION)
+  vim.list_extend(annotations, TEST_ANNOTATIONS)
 
   local quoted = vim.tbl_map(function(name)
     return string.format('"%s"', name)
