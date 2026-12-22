@@ -230,6 +230,40 @@ describe("output_parser", function()
       }, actual[junit_file .. "::`should fail`"].errors)
     end)
 
+    -- With its JUnit 5 variant selected, kotlin.test runs on JUnit Jupiter, so the
+    -- lines look the same.
+    local kotlin_test_output = {
+      "KotlinTest > ignore() SKIPPED",
+      "",
+      "KotlinTest > fail() FAILED",
+      "    org.opentest4j.AssertionFailedError: expected: <1> but was: <2>",
+      "        at app//org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)",
+      "        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:531)",
+      "        at app//org.example.KotlinTest.fail(KotlinTest.kt:15)",
+      "",
+      "KotlinTest > pass() PASSED",
+    }
+
+    nio.tests.it("kotlin.test statuses and diagnostics", function()
+      local file = vim.fs.joinpath(example_project_path, "KotlinTest.kt")
+      local actual = output_parser.parse_lines(kotlin_test_output, file)
+
+      local statuses = {}
+      for id, result in pairs(actual) do
+        statuses[id] = result.status
+      end
+
+      assert.are.same({
+        [file .. "::pass"] = "passed",
+        [file .. "::fail"] = "failed",
+        [file .. "::ignore"] = "skipped",
+      }, statuses)
+      assert.are.same(
+        { { message = "expected: <1> but was: <2>", line = 14 } },
+        actual[file .. "::fail"].errors
+      )
+    end)
+
     -- Two `MainTest` classes in different packages: Gradle prints both as
     -- "MainTest > pass() PASSED", so which file a result belongs to is
     -- only known when a single file was run.

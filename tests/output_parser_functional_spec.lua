@@ -31,6 +31,7 @@ describe("output_parser functional", function()
     vim.fs.joinpath(tests_path, "KotestAnnotationSpec.kt")
   local wordspec_file = vim.fs.joinpath(tests_path, "KotestWordSpec.kt")
   local junit_file = vim.fs.joinpath(tests_path, "JUnitExample.kt")
+  local kotlin_test_file = vim.fs.joinpath(tests_path, "KotlinTest.kt")
 
   nio.tests.it("functional test", function()
     ---@type string
@@ -58,7 +59,7 @@ describe("output_parser functional", function()
 
     local results = neotest_kotlin.results(spec, {}, {})
     local ids = vim.tbl_keys(results)
-    assert.equals(42, #ids)
+    assert.equals(45, #ids)
 
     -- KotestWordSpec.kt
     assert.equals(6, #vim.tbl_filter(function(value)
@@ -254,6 +255,18 @@ describe("output_parser functional", function()
     assert.are.same(
       { { message = "expected: <1> but was: <2>", line = 19 } },
       results[junit_file .. "::fail"].errors
+    )
+
+    -- KotlinTest.kt
+    assert.equals(3, #vim.tbl_filter(function(value)
+      return vim.startswith(value, kotlin_test_file)
+    end, ids))
+
+    assert.equals("passed", results[kotlin_test_file .. "::pass"].status)
+    assert.equals("skipped", results[kotlin_test_file .. "::ignore"].status)
+    assert.are.same(
+      { { message = "expected: <1> but was: <2>", line = 14 } },
+      results[kotlin_test_file .. "::fail"].errors
     )
   end)
 end)
