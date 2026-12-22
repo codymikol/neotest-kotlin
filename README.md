@@ -45,7 +45,7 @@ This is currently in development, here is a roadmap of planned support for this 
 - [x] Kotest - ExpectSpec
 - [x] Kotest - FeatureSpec
 - [x] JUnit 5 (Jupiter) - `@Test` methods; `@Nested`, `@ParameterizedTest` and `@DisplayName` aren't supported yet
-- [ ] kotlin.test
+- [x] kotlin.test - `@Test` methods in top-level classes only
 
 ### Features
 
