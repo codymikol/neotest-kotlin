@@ -21,6 +21,13 @@ jobs:
         uses: baptiste0928/cargo-install@v3
         with:
           crate: tree-sitter-cli
+      # The action's LuaRocks can't load a build backend it installs into its
+      # temporary --tree, but it does search ~/.luarocks.
+      - name: Install tree-sitter-parser build backend
+        run: |
+          curl -fsSL --create-dirs \
+            -o "$HOME/.luarocks/share/lua/5.1/luarocks/build/treesitter-parser.lua" \
+            https://raw.githubusercontent.com/lumen-oss/luarocks-build-treesitter-parser/d68f24c580cdc12b05691908a6ea50bdf04af699/src/luarocks/build/treesitter-parser.lua
       - name: LuaRocks Upload
         uses: nvim-neorocks/luarocks-tag-release@v7
         env:
