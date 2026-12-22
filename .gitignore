@@ -1,2 +1,6 @@
 .luarc.json
 .tests
+.scratch
+.claude
+.spindrift
+harness.env
