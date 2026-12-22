@@ -1,6 +1,7 @@
 local neotest = require("neotest.lib")
 
 local class_query = require("neotest-kotlin.treesitter.class-query")
+local import_query = require("neotest-kotlin.treesitter.import-query")
 local package_query = require("neotest-kotlin.treesitter.package-query")
 
 local M = {}
@@ -24,46 +25,113 @@ M.PositionType = {
 ---@field custom_id string a custom id that differs from the name
 ---@field class? string the class declaring a test, when the query captures it
 
+---Parse a file into a scratch buffer and run `fn` on the Kotlin syntax tree.
+---@generic T
+---@param path string
+---@param fn fun(root: TSNode, bufnr: integer): T
+---@return T
+local function with_tree(path, fn)
+  local language = "kotlin"
+
+  local bufnr = vim.api.nvim_create_buf(false, true)
+  local ok, result = pcall(function()
+    local content = vim.fn.readfile(path)
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, content)
+    vim.api.nvim_set_option_value("filetype", language, { buf = bufnr })
+
+    local parser = vim.treesitter.get_parser(bufnr, language, {})
+    if not parser then
+      error("Kotlin parser is not available. Please ensure it's installed.")
+    end
+
+    local tree = parser:parse()[1]
+    return fn(tree:root(), bufnr)
+  end)
+
+  vim.api.nvim_buf_delete(bufnr, { force = true })
+
+  if not ok then
+    error(result, 0)
+  end
+
+  return result
+end
+
 ---Get all matches for the query perform on the path
 ---@param path string
 ---@param query string
 ---@return string[]
 function M.matches(path, query)
-  local language = "kotlin"
+  return with_tree(path, function(root, bufnr)
+    ---@type vim.treesitter.Query
+    local treesitter_query = vim.treesitter.query.parse("kotlin", query)
+    local results = {}
 
-  local bufnr = vim.api.nvim_create_buf(false, true)
-  local content = vim.fn.readfile(path)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, content)
-  vim.api.nvim_set_option_value("filetype", language, { buf = bufnr })
+    for _, match, _ in treesitter_query:iter_matches(root, bufnr, 0, -1) do
+      for _, nodes in pairs(match) do
+        for _, node in ipairs(nodes) do
+          local text = vim.treesitter.get_node_text(node, bufnr)
 
-  local parser = vim.treesitter.get_parser(bufnr, language, {})
-  if not parser then
-    error("Kotlin parser is not available. Please ensure it's installed.")
-  end
-
-  local tree = parser:parse()[1]
-
-  ---@type vim.treesitter.Query
-  local treesitter_query = vim.treesitter.query.parse(language, query)
-  local results = {}
-
-  for _, match, _ in treesitter_query:iter_matches(tree:root(), bufnr, 0, -1) do
-    for _, nodes in pairs(match) do
-      for _, node in ipairs(nodes) do
-        local text = vim.treesitter.get_node_text(node, bufnr)
-
-        if type(text) == "table" then
-          table.insert(results, table.concat(text, "\n"))
-        else
-          table.insert(results, text)
+          if type(text) == "table" then
+            table.insert(results, table.concat(text, "\n"))
+          else
+            table.insert(results, text)
+          end
         end
       end
     end
-  end
 
-  vim.api.nvim_buf_delete(bufnr, { force = true })
+    return results
+  end)
+end
 
-  return results
+---@class neotest-kotlin.Import
+---@field path string the imported name, without any alias or `.*`
+---@field alias? string the `as` name, without backticks
+---@field wildcard boolean whether the import ends in `.*`
+
+---List the imports of a file, one entry per import statement
+---@param file string
+---@return neotest-kotlin.Import[]
+function M.imports(file)
+  return with_tree(file, function(root, bufnr)
+    ---@type vim.treesitter.Query
+    local treesitter_query = vim.treesitter.query.parse("kotlin", import_query)
+    local imports = {}
+
+    local function text(nodes)
+      return nodes and vim.treesitter.get_node_text(nodes[1], bufnr)
+    end
+
+    -- The identifier's own text keeps any backticks and comments written
+    -- between its segments.
+    local function dotted_path(identifier)
+      local segments = {}
+      for child in identifier:iter_children() do
+        if child:type() == "simple_identifier" then
+          local segment = vim.treesitter.get_node_text(child, bufnr)
+          table.insert(segments, (segment:gsub("`", "")))
+        end
+      end
+      return table.concat(segments, ".")
+    end
+
+    for _, match in treesitter_query:iter_matches(root, bufnr, 0, -1) do
+      local captures = {}
+      for id, nodes in pairs(match) do
+        captures[treesitter_query.captures[id]] = nodes
+      end
+
+      local alias = text(captures.alias)
+      table.insert(imports, {
+        path = dotted_path(captures.path[1]),
+        alias = alias and alias:gsub("`", ""),
+        wildcard = captures.wildcard ~= nil,
+      })
+    end
+
+    return imports
+  end)
 end
 
 ---List all classes in a provided file using treesitter
